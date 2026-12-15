@@ -36,6 +36,7 @@ addArchRThreads(threads = 4)
 
 
 
+
 ################Start to process the scRNA data matched with scATAC data#############
 
 ###Download the scRNA data from GSE173682
@@ -493,6 +494,8 @@ DimPlot(
   labs(x = "UMAP_1", y = "UMAP_2") +
   ggtitle("NK cells in merged scRNA data")
 
+
+
 #Rename the patient ID 
 rna$Simple_ID_new <- recode(rna$Sample_ID,
                             "P6" = "P1",
@@ -505,10 +508,37 @@ rna$Simple_ID_new <- recode(rna$Sample_ID,
 #Save the processed merged scRNA data
 saveRDS(rna, file = "~/data_my_scATAC/Single_RNA_data/rna_merged_processed.rds")
 
-
+rna <- readRDS("~/data_my_scATAC/Single_RNA_data/rna_merged_processed.rds")
 
 ##Extract the NK cells from the merged scRNA object
 rna <- readRDS("~/data_my_scATAC/Single_RNA_data/rna_merged_processed.rds")
+
+FeaturePlot(rna,features = c("PRDM1","STAT2"),reduction = "umap",label = T)
+
+
+library(SingleR)
+# Cell annotations using SingleR
+ref.data.HPCA <- readRDS("~/data_my_scATAC/Single_RNA_data/HPCA_celldex.rds")
+ref.data.BED <- readRDS("~/data_my_scATAC/Single_RNA_data/BluePrintEncode_celldex.rds")
+
+rna <- as.SingleCellExperiment(rna)
+predictions.HPCA <- SingleR(test = rna, ref = ref.data.HPCA,
+                            labels = ref.data.HPCA$label.main, assay.type.test = "logcounts")
+predictions.BED <- SingleR(test = rna, ref = ref.data.BED,
+                           labels = ref.data.BED$label.main, assay.type.test = "logcounts")
+
+# Save the annotation result
+rna$SingleR.HPCA <- predictions.HPCA$pruned.labels
+rna$SingleR.BED <- predictions.BED$pruned.labels
+
+table(rna$SingleR.HPCA,rna$seurat_clusters)
+table(rna$SingleR.BED)
+
+rna$seurat_clusters
+DimPlot(rna,reduction = "umap")
+
+
+
 #Subset the NK cells 
 rna_NK <- subset(rna, subset = SingleR.NK.merged == "NK cells")
 
