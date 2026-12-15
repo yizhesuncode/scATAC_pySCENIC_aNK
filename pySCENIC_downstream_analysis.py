@@ -514,7 +514,7 @@ sc.pl.stacked_violin(
     show=False
 )
 
-plt.xticks(rotation=45, ha='right')     http://cbb.medh.ki.se:8787/graphics/ff7ac6da-bc88-4c3e-835e-f5dacec03ca0.png
+plt.xticks(rotation=45, ha='right')    
 plt.subplots_adjust(bottom=0.35)        
 plt.tight_layout()
 plt.show()
