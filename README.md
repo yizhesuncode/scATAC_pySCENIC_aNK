@@ -5,9 +5,6 @@ It includes R scripts, Python scripts, and a small number of shell commands.
 
 
 
-
-
-
 ## 📄 Files Overview
 
 - `scATACseq.R`: Main script for scATAC-seq workflow analysis in R.
@@ -25,7 +22,7 @@ All the required packages in R and dependencies in python have been listed in th
 ## 🔐 Note
 
 If you need access to the some `.rds` files used in these analysis besides the shared ones, please contact me directly.  
-Due to the confidentiality of the work (pre-publication), some of the data are not shared publicly.
+Due to the ethical reason related to human tissue study, some of the data are not shared publicly.
 
 ## 📬 Contact
 
