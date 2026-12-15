@@ -41,7 +41,7 @@ library(HGNChelper)
 IPLA_NK_merge=readRDS("~/data_my_single_cell/Rds_file/IPLA_NK_merge.rds")
 
 IPLA_NK_merge@meta.data[1:5,]
-
+FeaturePlot(IPLA_NK_merge,features = c("PRDM1","STAT2"),reduction = "umap",label = T)
 
 IPLA_NK_merge@meta.data$patient_ID <- case_when(
   grepl("^IPLA1062", rownames(IPLA_NK_merge@meta.data)) ~ "Smartseq3_ov1",
@@ -54,9 +54,7 @@ IPLA_NK_merge@meta.data$patient_ID <- case_when(
   TRUE ~ "Unknown"
 )
 
-IPLA_NK_merge$patient_ID
-
-IPLA_NK_merge$Cluster_final
+library(dittoSeq)
 
 
 
@@ -88,12 +86,17 @@ DimPlot(
 
 #NK cell annotation using scType 
 
+
+
 source("https://raw.githubusercontent.com/IanevskiAleksandr/sc-type/master/R/gene_sets_prepare.R")
 source("https://raw.githubusercontent.com/IanevskiAleksandr/sc-type/master/R/sctype_score_.R")
 
 #Load our annotation dataset
 NKdb5_ = "~/data_my_single_cell/annotation_ref/NK_annotation_6.xlsx"
 tissue = "Immune system"
+
+#a=read.xlsx("~/data_my_single_cell/annotation_ref/NK_annotation_6.xlsx")
+
 
 gs_list = gene_sets_prepare(NKdb5_, tissue)
 
@@ -113,6 +116,31 @@ results=as.data.frame(NKsctype_scores)
 
 #Save the annotation results
 write.csv(results,"~/IPLA_tumor_NK_Pyscenic/csv_files/Clusters_annotation_merged_aNK_annotation_IPLA.csv")
+
+
+
+#Load ILC dataset ###For revision
+NKdb5_ = "~/data_my_single_cell/annotation_ref/ILC_signatures.xlsx"
+tissue = "Immune system"
+
+gs_list = gene_sets_prepare(NKdb5_, tissue)
+
+es.max = sctype_score(scRNAseqData = IPLA_NK_merge[["SCT"]]@scale.data, scaled = TRUE, 
+                      gs = gs_list$gs_positive, gs2 = gs_list$gs_negative)
+
+
+cL_resutls = do.call("rbind", lapply(unique(IPLA_NK_merge@meta.data$Cluster_final), function(cl){
+  es.max.cl = sort(rowSums(es.max[ ,rownames(IPLA_NK_merge@meta.data[IPLA_NK_merge@meta.data$Cluster_final==cl, ])]), decreasing = !0)
+  head(data.frame(cluster = cl, type = names(es.max.cl), scores = es.max.cl, ncells = sum(IPLA_NK_merge@meta.data$Cluster_final==cl)), 10)
+}))
+
+NKsctype_scores = cL_resutls %>% group_by(cluster) %>% top_n(n = 1, wt = scores)  
+NKsctype_scores$type[as.numeric(as.character(NKsctype_scores$scores)) < NKsctype_scores$ncells/4] = "Unknown"
+NKsctype_scores
+
+
+
+
 
 
 ##Add the NK annotation result
@@ -160,11 +188,6 @@ ggplot(df_all, aes(x = reorder(patient_ID, -n), y = n, fill = patient_ID)) +
   )
 
 
-
-
-
-
-
 ##Visualize the adaptive NK distribution within the patients
 table(IPLA_NK_merge$patient_ID[IPLA_NK_merge$Cluster_final == "Cluster_1(Adaptive NK)"])
 
@@ -198,7 +221,6 @@ ggplot(df, aes(x = reorder(patient_ID, -n), y = n, fill = patient_ID)) +
 
 NK_annotation=read_xlsx("~/data_my_single_cell/annotation_ref/NK_annotation_6.xlsx")
 aNK_gene <- strsplit(NK_annotation$geneSymbolmore1[1], ",")[[1]]
-
 aNK_gene<- trimws(aNK_gene)  
 aNK_gene<- unique(aNK_gene)
 
@@ -294,6 +316,904 @@ ggviolin(
     x = NULL,
     y = "Adaptive NK Module Score"
   )
+
+
+################################
+#########For revision############
+#========================
+# 1. read annotation
+#========================
+library(Seurat)
+library(dplyr)
+library(tidyr)
+library(ggpubr)
+library(readxl)
+
+NK_annotation <- read_xlsx("~/data_my_single_cell/annotation_ref/NK_annotation_6.xlsx")
+
+# aNK genes
+aNK_gene <- strsplit(NK_annotation$geneSymbolmore1[1], ",")[[1]]
+aNK_gene <- trimws(aNK_gene)
+aNK_gene <- unique(aNK_gene)
+
+# ILC genes
+# 这里我默认 ILC gene list 在 geneSymbolmore1 的第4行
+# 如果你的 ILC 基因不是第4行，请把 4 改成对应行号
+ILC1_gene <- strsplit(NK_annotation$geneSymbolmore1[6], ",")[[1]]
+ILC1_gene <- trimws(ILC1_gene)
+ILC1_gene <- unique(ILC1_gene)
+
+
+
+# 2. keep genes existing in object
+#========================
+aNK_gene_use <- intersect(aNK_gene, rownames(IPLA_NK_merge))
+ILC1_gene_use <- intersect(ILC1_gene, rownames(IPLA_NK_merge))
+
+cat("aNK genes found in object:", length(aNK_gene_use), "\n")
+cat("ILC1 genes found in object:", length(ILC1_gene_use), "\n")
+
+#========================
+# 3. calculate module scores
+#========================
+IPLA_NK_merge <- AddModuleScore(
+  object = IPLA_NK_merge,
+  features = list(aNK_gene_use),
+  name = "aNK_Score"
+)
+
+IPLA_NK_merge <- AddModuleScore(
+  object = IPLA_NK_merge,
+  features = list(ILC1_gene_use),
+  name = "ILC1_Score"
+)
+
+#========================
+# 4. make long-format dataframe
+#========================
+df_long <- IPLA_NK_merge@meta.data %>%
+  dplyr::select(Cluster_final, aNK_Score1, ILC1_Score1) %>%
+  dplyr::rename(
+    group = Cluster_final,
+    aNK = aNK_Score1,
+    ILC1 = ILC1_Score1
+  ) %>%
+  pivot_longer(
+    cols = c(aNK, ILC1),
+    names_to = "Signature",
+    values_to = "score"
+  ) %>%
+  mutate(
+    group = factor(group),
+    Signature = factor(Signature, levels = c("aNK", "ILC1"))
+  )
+
+#========================
+# 5. compare aNK vs ILC1 within each cluster
+#========================
+stat.test <- compare_means(
+  score ~ Signature,
+  group.by = "group",
+  data = df_long,
+  method = "wilcox.test"
+)
+
+y.max <- df_long %>%
+  group_by(group) %>%
+  summarise(y.position = max(score, na.rm = TRUE) + 0.05)
+
+stat.test <- left_join(stat.test, y.max, by = "group")
+
+#========================
+# 6. plot: violin only, no boxplot
+#========================
+p <- ggviolin(
+  df_long,
+  x = "group",
+  y = "score",
+  fill = "Signature",
+  color = "Signature",
+  palette = c("aNK" = "#D55E00", "ILC1" = "#0072B2"),
+  trim = FALSE,
+  position = position_dodge(0.8)
+) +
+  geom_jitter(
+    aes(color = Signature),
+    position = position_jitterdodge(
+      jitter.width = 0.15,
+      dodge.width = 0.8
+    ),
+    size = 0.5,
+    alpha = 0.5,
+    shape = 16
+  ) +
+  stat_pvalue_manual(
+    stat.test,
+    label = "p.signif",
+    y.position = "y.position",
+    xmin = "group",
+    xmax = "group",
+    tip.length = 0.01,
+    size = 4
+  ) +
+  theme_minimal(base_size = 13) +
+  theme(
+    panel.grid = element_blank(),
+    axis.line = element_line(color = "black", linewidth = 0.4),
+    axis.ticks = element_line(linewidth = 0.3),
+    axis.text.x = element_text(angle = 45, hjust = 1, size = 20),
+    axis.text.y = element_text(size = 15),
+    axis.title = element_text(size = 20),
+    legend.title = element_blank(),
+    legend.position = "right"
+  ) +
+  labs(
+    x = NULL,
+    y = "Module Score"
+  )
+
+print(p)
+
+
+
+
+###ILC2
+# 1. read annotation
+#========================
+NK_annotation <- read_xlsx("~/data_my_single_cell/annotation_ref/NK_annotation_6.xlsx")
+
+# aNK genes
+aNK_gene <- strsplit(NK_annotation$geneSymbolmore1[1], ",")[[1]]
+aNK_gene <- trimws(aNK_gene)
+aNK_gene <- unique(aNK_gene)
+
+# ILC2 genes
+ILC2_gene <- strsplit(NK_annotation$geneSymbolmore1[7], ",")[[1]]
+ILC2_gene <- trimws(ILC2_gene)
+ILC2_gene <- unique(ILC2_gene)
+
+#========================
+# 2. keep genes existing in object
+#========================
+aNK_gene_use <- intersect(aNK_gene, rownames(IPLA_NK_merge))
+ILC2_gene_use <- intersect(ILC2_gene, rownames(IPLA_NK_merge))
+
+cat("aNK genes found in object:", length(aNK_gene_use), "\n")
+cat("ILC2 genes found in object:", length(ILC2_gene_use), "\n")
+
+#========================
+# 3. calculate module scores
+#========================
+IPLA_NK_merge <- AddModuleScore(
+  object = IPLA_NK_merge,
+  features = list(aNK_gene_use),
+  name = "aNK_Score"
+)
+
+IPLA_NK_merge <- AddModuleScore(
+  object = IPLA_NK_merge,
+  features = list(ILC2_gene_use),
+  name = "ILC2_Score"
+)
+
+#========================
+# 4. make long-format dataframe
+#========================
+df_long <- IPLA_NK_merge@meta.data %>%
+  dplyr::select(Cluster_final, aNK_Score1, ILC2_Score1) %>%
+  dplyr::rename(
+    group = Cluster_final,
+    aNK = aNK_Score1,
+    ILC2 = ILC2_Score1
+  ) %>%
+  pivot_longer(
+    cols = c(aNK, ILC2),
+    names_to = "Signature",
+    values_to = "score"
+  ) %>%
+  mutate(
+    group = factor(group),
+    Signature = factor(Signature, levels = c("aNK", "ILC2"))
+  )
+
+#========================
+# 5. compare aNK vs ILC2 within each cluster
+#========================
+stat.test <- compare_means(
+  score ~ Signature,
+  group.by = "group",
+  data = df_long,
+  method = "wilcox.test"
+)
+
+y.max <- df_long %>%
+  group_by(group) %>%
+  summarise(y.position = max(score, na.rm = TRUE) + 0.05)
+
+stat.test <- left_join(stat.test, y.max, by = "group")
+
+#========================
+# 6. plot: violin only, no boxplot
+#========================
+p <- ggviolin(
+  df_long,
+  x = "group",
+  y = "score",
+  fill = "Signature",
+  color = "Signature",
+  palette = c("aNK" = "#D55E00", "ILC2" = "#0072B2"),
+  trim = FALSE,
+  position = position_dodge(0.8)
+) +
+  geom_jitter(
+    aes(color = Signature),
+    position = position_jitterdodge(
+      jitter.width = 0.15,
+      dodge.width = 0.8
+    ),
+    size = 0.5,
+    alpha = 0.5,
+    shape = 16
+  ) +
+  stat_pvalue_manual(
+    stat.test,
+    label = "p.signif",
+    y.position = "y.position",
+    xmin = "group",
+    xmax = "group",
+    tip.length = 0.01,
+    size = 4
+  ) +
+  theme_minimal(base_size = 13) +
+  theme(
+    panel.grid = element_blank(),
+    axis.line = element_line(color = "black", linewidth = 0.4),
+    axis.ticks = element_line(linewidth = 0.3),
+    axis.text.x = element_text(angle = 45, hjust = 1, size = 20),
+    axis.text.y = element_text(size = 15),
+    axis.title = element_text(size = 20),
+    legend.title = element_blank(),
+    legend.position = "right"
+  ) +
+  labs(
+    x = NULL,
+    y = "Module Score"
+  )
+
+print(p)
+
+###################################
+##########ILC3#####################
+####################################
+
+NK_annotation <- read_xlsx("~/data_my_single_cell/annotation_ref/NK_annotation_6.xlsx")
+
+# aNK genes
+aNK_gene <- strsplit(NK_annotation$geneSymbolmore1[1], ",")[[1]]
+aNK_gene <- trimws(aNK_gene)
+aNK_gene <- unique(aNK_gene)
+
+# ILC3 genes
+ILC3_gene <- strsplit(NK_annotation$geneSymbolmore1[8], ",")[[1]]
+ILC3_gene <- trimws(ILC3_gene)
+ILC3_gene <- unique(ILC3_gene)
+
+#========================
+# 2. keep genes existing in object
+#========================
+aNK_gene_use <- intersect(aNK_gene, rownames(IPLA_NK_merge))
+ILC3_gene_use <- intersect(ILC3_gene, rownames(IPLA_NK_merge))
+
+cat("aNK genes found in object:", length(aNK_gene_use), "\n")
+cat("ILC3 genes found in object:", length(ILC3_gene_use), "\n")
+
+#========================
+# 3. calculate module scores
+#========================
+IPLA_NK_merge <- AddModuleScore(
+  object = IPLA_NK_merge,
+  features = list(aNK_gene_use),
+  name = "aNK_Score"
+)
+
+IPLA_NK_merge <- AddModuleScore(
+  object = IPLA_NK_merge,
+  features = list(ILC3_gene_use),
+  name = "ILC3_Score"
+)
+
+#========================
+# 4. make long-format dataframe
+#========================
+df_long <- IPLA_NK_merge@meta.data %>%
+  dplyr::select(Cluster_final, aNK_Score1, ILC3_Score1) %>%
+  dplyr::rename(
+    group = Cluster_final,
+    aNK = aNK_Score1,
+    ILC3 = ILC3_Score1
+  ) %>%
+  pivot_longer(
+    cols = c(aNK, ILC3),
+    names_to = "Signature",
+    values_to = "score"
+  ) %>%
+  mutate(
+    group = factor(group),
+    Signature = factor(Signature, levels = c("aNK", "ILC3"))
+  )
+
+#========================
+# 5. compare aNK vs ILC3 within each cluster
+#========================
+stat.test <- compare_means(
+  score ~ Signature,
+  group.by = "group",
+  data = df_long,
+  method = "wilcox.test"
+)
+
+y.max <- df_long %>%
+  group_by(group) %>%
+  summarise(y.position = max(score, na.rm = TRUE) + 0.05)
+
+stat.test <- left_join(stat.test, y.max, by = "group")
+
+#========================
+# 6. plot: violin only, no boxplot
+#========================
+p <- ggviolin(
+  df_long,
+  x = "group",
+  y = "score",
+  fill = "Signature",
+  color = "Signature",
+  palette = c("aNK" = "#D55E00", "ILC3" = "#0072B2"),
+  trim = FALSE,
+  position = position_dodge(0.8)
+) +
+  geom_jitter(
+    aes(color = Signature),
+    position = position_jitterdodge(
+      jitter.width = 0.15,
+      dodge.width = 0.8
+    ),
+    size = 0.5,
+    alpha = 0.5,
+    shape = 16
+  ) +
+  stat_pvalue_manual(
+    stat.test,
+    label = "p.signif",
+    y.position = "y.position",
+    xmin = "group",
+    xmax = "group",
+    tip.length = 0.01,
+    size = 4
+  ) +
+  theme_minimal(base_size = 13) +
+  theme(
+    panel.grid = element_blank(),
+    axis.line = element_line(color = "black", linewidth = 0.4),
+    axis.ticks = element_line(linewidth = 0.3),
+    axis.text.x = element_text(angle = 45, hjust = 1, size = 20),
+    axis.text.y = element_text(size = 15),
+    axis.title = element_text(size = 20),
+    legend.title = element_blank(),
+    legend.position = "right"
+  ) +
+  labs(
+    x = NULL,
+    y = "Module Score"
+  )
+
+print(p)
+
+#########################
+#========================
+NK_annotation <- read_xlsx("~/data_my_single_cell/annotation_ref/NK_annotation_6.xlsx")
+
+#========================
+# 2. define gene sets
+#========================
+# aNK genes
+aNK_gene <- strsplit(NK_annotation$geneSymbolmore1[1], ",")[[1]]
+aNK_gene <- trimws(aNK_gene)
+aNK_gene <- unique(aNK_gene)
+
+# ILC1 genes
+ILC1_gene <- strsplit(NK_annotation$geneSymbolmore1[6], ",")[[1]]
+ILC1_gene <- trimws(ILC1_gene)
+ILC1_gene <- unique(ILC1_gene)
+
+# ILC2 genes
+ILC2_gene <- strsplit(NK_annotation$geneSymbolmore1[7], ",")[[1]]
+ILC2_gene <- trimws(ILC2_gene)
+ILC2_gene <- unique(ILC2_gene)
+
+# ILC3 genes
+ILC3_gene <- strsplit(NK_annotation$geneSymbolmore1[8], ",")[[1]]
+ILC3_gene <- trimws(ILC3_gene)
+ILC3_gene <- unique(ILC3_gene)
+
+#========================
+# 3. keep genes existing in Seurat object
+#========================
+aNK_gene_use  <- intersect(aNK_gene, rownames(IPLA_NK_merge))
+ILC1_gene_use <- intersect(ILC1_gene, rownames(IPLA_NK_merge))
+ILC2_gene_use <- intersect(ILC2_gene, rownames(IPLA_NK_merge))
+ILC3_gene_use <- intersect(ILC3_gene, rownames(IPLA_NK_merge))
+
+cat("aNK genes found in object:", length(aNK_gene_use), "\n")
+cat("ILC1 genes found in object:", length(ILC1_gene_use), "\n")
+cat("ILC2 genes found in object:", length(ILC2_gene_use), "\n")
+cat("ILC3 genes found in object:", length(ILC3_gene_use), "\n")
+
+#========================
+# 4. calculate module scores
+#    如果之前已经算过，可以跳过这一步
+#========================
+IPLA_NK_merge <- AddModuleScore(
+  object = IPLA_NK_merge,
+  features = list(aNK_gene_use),
+  name = "aNK_Score"
+)
+
+IPLA_NK_merge <- AddModuleScore(
+  object = IPLA_NK_merge,
+  features = list(ILC1_gene_use),
+  name = "ILC1_Score"
+)
+
+IPLA_NK_merge <- AddModuleScore(
+  object = IPLA_NK_merge,
+  features = list(ILC2_gene_use),
+  name = "ILC2_Score"
+)
+
+IPLA_NK_merge <- AddModuleScore(
+  object = IPLA_NK_merge,
+  features = list(ILC3_gene_use),
+  name = "ILC3_Score"
+)
+
+#========================
+# 5. subset Cluster_1 only
+#========================
+df_long <- IPLA_NK_merge@meta.data %>%
+  dplyr::filter(Cluster_final == "Cluster_1") %>%
+  dplyr::select(aNK_Score1, ILC1_Score1, ILC2_Score1, ILC3_Score1) %>%
+  dplyr::rename(
+    aNK  = aNK_Score1,
+    ILC1 = ILC1_Score1,
+    ILC2 = ILC2_Score1,
+    ILC3 = ILC3_Score1
+  ) %>%
+  pivot_longer(
+    cols = c(aNK, ILC1, ILC2, ILC3),
+    names_to = "Signature",
+    values_to = "score"
+  ) %>%
+  mutate(
+    Signature = factor(Signature, levels = c("aNK", "ILC1", "ILC2", "ILC3"))
+  )
+
+#========================
+# 6. manually calculate only 3 comparisons
+#    aNK vs ILC1 / ILC2 / ILC3
+#========================
+stat.test <- data.frame(
+  group1 = c("aNK", "aNK", "aNK"),
+  group2 = c("ILC1", "ILC2", "ILC3"),
+  p = c(
+    wilcox.test(score ~ Signature,
+                data = subset(df_long, Signature %in% c("aNK", "ILC1")))$p.value,
+    wilcox.test(score ~ Signature,
+                data = subset(df_long, Signature %in% c("aNK", "ILC2")))$p.value,
+    wilcox.test(score ~ Signature,
+                data = subset(df_long, Signature %in% c("aNK", "ILC3")))$p.value
+  )
+)
+
+# multiple testing correction
+stat.test$p.adj <- p.adjust(stat.test$p, method = "BH")
+
+# significance labels
+stat.test$p.signif <- cut(
+  stat.test$p.adj,
+  breaks = c(-Inf, 0.0001, 0.001, 0.01, 0.05, Inf),
+  labels = c("****", "***", "**", "*", "ns")
+)
+
+# automatic y positions (robust, no length mismatch)
+y_base <- max(df_long$score, na.rm = TRUE)
+stat.test$y.position <- seq(
+  from = y_base + 0.08,
+  by = 0.06,
+  length.out = nrow(stat.test)
+)
+
+print(stat.test)
+
+#========================
+# 7. plot
+#========================
+p <- ggviolin(
+  df_long,
+  x = "Signature",
+  y = "score",
+  fill = "Signature",
+  color = "Signature",
+  palette = c(
+    "aNK"  = "#D55E00",
+    "ILC1" = "#0072B2",
+    "ILC2" = "#009E73",
+    "ILC3" = "#CC79A7"
+  ),
+  trim = FALSE
+) +
+  geom_jitter(
+    aes(color = Signature),
+    width = 0.15,
+    size = 0.5,
+    alpha = 0.5,
+    shape = 16
+  ) +
+  stat_pvalue_manual(
+    stat.test,
+    label = "p.signif",
+    y.position = "y.position",
+    tip.length = 0.01,
+    size = 4
+  ) +
+  scale_y_continuous(
+    limits = c(min(df_long$score, na.rm = TRUE), max(stat.test$y.position) + 0.05)
+  ) +
+  theme_minimal(base_size = 13) +
+  theme(
+    panel.grid = element_blank(),
+    axis.line = element_line(color = "black", linewidth = 0.4),
+    axis.ticks = element_line(linewidth = 0.3),
+    axis.text.x = element_text(angle = 45, hjust = 1, size = 18),
+    axis.text.y = element_text(size = 15),
+    axis.title = element_text(size = 18),
+    plot.title = element_text(size = 18),
+    legend.position = "none"
+  ) +
+  labs(
+    x = NULL,
+    y = "Module Score",
+    title = "Adaptive_NK_cells"
+  )
+
+print(p)
+
+
+
+# 1. read annotation file
+#========================
+NK_annotation <- read_xlsx("~/data_my_single_cell/annotation_ref/ILC_signatures.xlsx")
+
+#========================
+# 2. define gene sets
+#========================
+# ILC1 genes
+ILC1_gene <- strsplit(NK_annotation$geneSymbolmore1[1], ",")[[1]]
+ILC1_gene <- trimws(ILC1_gene)
+ILC1_gene <- unique(ILC1_gene)
+
+# ILC2 genes
+ILC2_gene <- strsplit(NK_annotation$geneSymbolmore1[2], ",")[[1]]
+ILC2_gene <- trimws(ILC2_gene)
+ILC2_gene <- unique(ILC2_gene)
+
+# ILC3 genes
+ILC3_gene <- strsplit(NK_annotation$geneSymbolmore1[3], ",")[[1]]
+ILC3_gene <- trimws(ILC3_gene)
+ILC3_gene <- unique(ILC3_gene)
+
+# NK genes
+NK_gene <- strsplit(NK_annotation$geneSymbolmore1[4], ",")[[1]]
+NK_gene <- trimws(NK_gene)
+NK_gene <- unique(NK_gene)
+
+#========================
+# 3. keep genes existing in object
+#========================
+ILC1_gene_use <- intersect(ILC1_gene, rownames(IPLA_NK_merge))
+ILC2_gene_use <- intersect(ILC2_gene, rownames(IPLA_NK_merge))
+ILC3_gene_use <- intersect(ILC3_gene, rownames(IPLA_NK_merge))
+NK_gene_use   <- intersect(NK_gene, rownames(IPLA_NK_merge))
+
+cat("ILC1 genes found in object:", length(ILC1_gene_use), "\n")
+cat("ILC2 genes found in object:", length(ILC2_gene_use), "\n")
+cat("ILC3 genes found in object:", length(ILC3_gene_use), "\n")
+cat("NK genes found in object:", length(NK_gene_use), "\n")
+
+#========================
+# 4. calculate module scores
+#========================
+IPLA_NK_merge <- AddModuleScore(
+  object = IPLA_NK_merge,
+  features = list(ILC1_gene_use),
+  name = "ILC1_Score"
+)
+
+IPLA_NK_merge <- AddModuleScore(
+  object = IPLA_NK_merge,
+  features = list(ILC2_gene_use),
+  name = "ILC2_Score"
+)
+
+IPLA_NK_merge <- AddModuleScore(
+  object = IPLA_NK_merge,
+  features = list(ILC3_gene_use),
+  name = "ILC3_Score"
+)
+
+IPLA_NK_merge <- AddModuleScore(
+  object = IPLA_NK_merge,
+  features = list(NK_gene_use),
+  name = "NK_Score"
+)
+
+#========================
+# 5. make dataframe
+#========================
+df_score <- IPLA_NK_merge@meta.data %>%
+  dplyr::select(
+    Cluster_final,
+    ILC1_Score1,
+    ILC2_Score1,
+    ILC3_Score1,
+    NK_Score1
+  ) %>%
+  dplyr::rename(
+    group = Cluster_final,
+    ILC1 = ILC1_Score1,
+    ILC2 = ILC2_Score1,
+    ILC3 = ILC3_Score1,
+    NK   = NK_Score1
+  ) %>%
+  mutate(group = factor(group))
+
+#========================
+# 6. long format for plotting
+#========================
+df_long <- df_score %>%
+  pivot_longer(
+    cols = c(NK, ILC1, ILC2, ILC3),
+    names_to = "Signature",
+    values_to = "score"
+  ) %>%
+  mutate(
+    Signature = factor(Signature, levels = c("NK", "ILC1", "ILC2", "ILC3"))
+  )
+
+#========================
+# 7. violin plot across all clusters
+#========================
+p1 <- ggviolin(
+  df_long,
+  x = "group",
+  y = "score",
+  fill = "Signature",
+  color = "Signature",
+  palette = c(
+    "NK"   = "#D55E00",
+    "ILC1" = "#0072B2",
+    "ILC2" = "#009E73",
+    "ILC3" = "#CC79A7"
+  ),
+  trim = FALSE,
+  position = position_dodge(0.9)
+) +
+  geom_jitter(
+    aes(color = Signature),
+    position = position_jitterdodge(
+      jitter.width = 0.15,
+      dodge.width = 0.9
+    ),
+    size = 0.4,
+    alpha = 0.4,
+    shape = 16
+  ) +
+  theme_minimal(base_size = 13) +
+  theme(
+    panel.grid = element_blank(),
+    axis.line = element_line(color = "black", linewidth = 0.4),
+    axis.ticks = element_line(linewidth = 0.3),
+    axis.text.x = element_text(angle = 45, hjust = 1, size = 16),
+    axis.text.y = element_text(size = 13),
+    axis.title = element_text(size = 16),
+    legend.title = element_blank(),
+    legend.position = "right"
+  ) +
+  labs(
+    x = NULL,
+    y = "Module Score"
+  )
+
+print(p1)
+
+#========================
+# 8. average score per cluster (heatmap)
+#========================
+df_avg <- df_score %>%
+  group_by(group) %>%
+  summarise(
+    NK   = mean(NK, na.rm = TRUE),
+    ILC1 = mean(ILC1, na.rm = TRUE),
+    ILC2 = mean(ILC2, na.rm = TRUE),
+    ILC3 = mean(ILC3, na.rm = TRUE)
+  ) %>%
+  as.data.frame()
+
+rownames(df_avg) <- df_avg$group
+df_avg$group <- NULL
+
+pheatmap(
+  mat = as.matrix(df_avg),
+  scale = "row",
+  cluster_rows = FALSE,
+  cluster_cols = FALSE,
+  border_color = NA,
+  main = "Average module scores by cluster",
+  fontsize = 12,
+  fontsize_row = 16,
+  fontsize_col = 16,
+  cellwidth = 35,
+  cellheight = 25
+)
+#========================
+# 9. NK dominance score
+#========================
+df_score <- df_score %>%
+  mutate(
+    ILC_max = pmax(ILC1, ILC2, ILC3),
+    NK_dominance = NK - ILC_max
+  )
+
+IPLA_NK_merge$NK_dominance <- df_score$NK_dominance
+
+#========================
+# 10. plot NK dominance score
+#========================
+p2 <- ggviolin(
+  df_score,
+  x = "group",
+  y = "NK_dominance",
+  fill = "group",
+  palette = cors,
+  trim = FALSE
+) +
+  geom_jitter(
+    width = 0.15,
+    size = 0.4,
+    alpha = 0.4,
+    shape = 16,
+    color = "black"
+  ) +
+  geom_hline(yintercept = 0, linetype = "dashed", color = "black") +
+  theme_minimal(base_size = 13) +
+  theme(
+    panel.grid = element_blank(),
+    axis.line = element_line(color = "black", linewidth = 0.4),
+    axis.ticks = element_line(linewidth = 0.3),
+    axis.text.x = element_text(angle = 45, hjust = 1, size = 16),
+    axis.text.y = element_text(size = 13),
+    axis.title = element_text(size = 16),
+    legend.position = "none"
+  ) +
+  labs(
+    x = NULL,
+    y = "NK score - max(ILC1, ILC2, ILC3)"
+  )
+
+print(p2)
+
+#========================
+# 11. summarize cluster-level dominance
+#========================
+df_dominance_avg <- df_score %>%
+  group_by(group) %>%
+  summarise(
+    mean_NK_dominance = mean(NK_dominance, na.rm = TRUE),
+    median_NK_dominance = median(NK_dominance, na.rm = TRUE),
+    n_cells = n()
+  )
+
+print(df_dominance_avg)
+
+
+
+
+
+
+
+
+
+####
+IPLA_NK_merge=readRDS("~/data_my_single_cell/Rds_file/IPLA_NK_merge.rds")
+
+IPLA_NK_merge@meta.data[1:5,]
+
+
+aNK <- subset(IPLA_NK_merge, subset = Cluster_final == "Cluster_1")
+
+aNK_matrix <- GetAssayData(aNK, assay = "SCT", slot = "counts")
+
+# 1) 去掉核糖体,线粒体基因
+rm_pattern <- "^(RPL|RPS|MRPL|MRPS|MT-|MTRNR|MTRNR2L|HIST)"
+keep <- !grepl(rm_pattern, rownames(aNK_matrix))
+aNK_matrix_noRibo <- aNK_matrix[keep, ]
+
+
+# （可选）检查一下到底去掉了多少
+c(
+  n_gene_before = nrow(aNK_matrix),
+  n_gene_after  = nrow(aNK_matrix_noRibo),
+  n_ribo_removed = sum(!keep)
+)
+
+saveRDS(aNK_matrix_noRibo,"~/IPLA_tumor_NK_Pyscenic/For_revision/aNK_matrix_noRibo.rds")
+
+
+FeaturePlot
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 
 
