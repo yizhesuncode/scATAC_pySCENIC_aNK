@@ -57,7 +57,6 @@ IPLA_NK_merge@meta.data$patient_ID <- case_when(
 library(dittoSeq)
 
 
-
 Idents(IPLA_NK_merge) <- "Cluster_final"
 cors <- dittoColors(13) 
 #Visualize the UMAP 
