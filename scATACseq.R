@@ -2,6 +2,7 @@
 ###Note：All the directories in this chunk of codes are my local directory
 ###You need to customize your directory to run the whole process
 ##Prepare all the packages for the following running
+
 library(devtools)
 library(ArchR)
 library(pheatmap)
@@ -1010,7 +1011,7 @@ p2g_filtered <- p2g_filtered[order(p2g_filtered$Cluster),]
 
 #save the p2g final csv file
 write.csv(p2g_filtered,"~/data_my_scATAC/Data/sig_peak2gene_with_cluster.csv",row.names = F)
-
+p2g_filtered=read.csv("~/data_my_scATAC/Data/sig_peak2gene_with_cluster.csv")
 
 #Read the Motif-Matches-In-Peaks.rds files containing the matched TF motifs
 motif_matches <- readRDS("/disk2/user/yizhsu/data_my_scATAC/Single_RNA_data/NK_cells_ATAC_proj_no_C1/Annotations/Motif-Matches-In-Peaks.rds")
